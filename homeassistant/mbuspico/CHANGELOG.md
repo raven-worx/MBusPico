@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3
+
+- Fixed: MQTT stayed disabled until the add-on was restarted when Home Assistant provided no MQTT broker at startup (e.g. the Mosquitto broker add-on started later). The add-on now looks for the broker again every minute and starts publishing as soon as it is available.
+
 ## 3.2
 
 - Fixed: no Home Assistant sensors were created when the meter does not send its meter number (e.g. some Sagemcom T210-D meters)
