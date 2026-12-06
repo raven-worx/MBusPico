@@ -17,9 +17,14 @@ _SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 _HA_DISCOVERY_PREFIX = "homeassistant"
 # interval to announce the sensors again, in case the broker lost the retained announcements
 _HA_DISCOVERY_INTERVAL_S = 3600
+# interval to look up the broker of Home Assistant again while it provides none,
+# e.g. because the Mosquitto broker add-on started after this add-on
+_BROKER_RETRY_INTERVAL_S = 60
 
-# broker connection settings resolved by setup(); None if MQTT can not be used
+# broker connection settings resolved by setup(); None if MQTT can not be used (yet)
 _BROKER = None
+# time.monotonic() of the last failed lookup of the broker of Home Assistant; None if no lookup is to be repeated
+_BROKER_LOOKUP_FAILED_AT = None
 # time.monotonic() of the last published Home Assistant discovery config; None if not published yet
 _DISCOVERY_PUBLISHED_AT = None
 
@@ -48,30 +53,33 @@ _HA_DEVICE_MODELS = {
 }
 
 
-def _supervisor_mqtt_service():
-	# Only available when running as Home Assistant add-on:
-	# the Supervisor passes SUPERVISOR_TOKEN to every add-on it runs
-	token = os.getenv("SUPERVISOR_TOKEN")
-	if not token:
-		return None
+def _supervisor_mqtt_service(token, quiet):
+	# Returns the MQTT broker Home Assistant provides, or None if it provides none (yet).
+	# quiet: do not log why there is none (used when looking up the broker again)
+	hint = "is the Mosquitto broker add-on installed and started?"
 	request = urllib.request.Request(_SUPERVISOR_MQTT_SERVICE_URL, headers={"Authorization": "Bearer " + token})
 	try:
 		with urllib.request.urlopen(request, timeout=10) as response:
 			result = json.load(response)
 	except Exception as e:
-		print("MQTT: Home Assistant provides no MQTT broker (is the Mosquitto broker add-on installed?):", e)
+		if not quiet:
+			print("MQTT: Home Assistant provides no MQTT broker (" + hint + "):", e)
 		return None
 	data = result.get("data", result) if isinstance(result, dict) else None
 	if not isinstance(data, dict) or not data.get("host"):
-		print("MQTT: Home Assistant provides no MQTT broker (is the Mosquitto broker add-on installed?)")
+		if not quiet:
+			print("MQTT: Home Assistant provides no MQTT broker (" + hint + ")")
 		return None
 	return data
 
 
-def setup(config):
-	# Resolves the MQTT broker to publish to. Returns False if MQTT can not be used.
-	global _BROKER
+def setup(config, quiet=False):
+	# Resolves the MQTT broker to publish to. Returns False if MQTT can not be used (yet):
+	# while Home Assistant provides no broker, Send() looks it up again from time to time.
+	# quiet: do not log why there is no broker (used when looking it up again)
+	global _BROKER, _BROKER_LOOKUP_FAILED_AT
 	_BROKER = None
+	_BROKER_LOOKUP_FAILED_AT = None
 	if sys.implementation.name == "micropython":
 		return False
 
@@ -81,17 +89,24 @@ def setup(config):
 	password = config.MBUSPICO_MQTT_AUTH_PWD
 	source = "configured"
 
-	if not host:
-		# no broker configured: use the broker of Home Assistant (only when running as add-on)
-		service = _supervisor_mqtt_service()
-		if service:
-			host = str(service["host"])
-			port = int(service.get("port") or 1883)
-			user = service.get("username") or ""
-			password = service.get("password") or ""
-			source = "Home Assistant"
-			if service.get("ssl"):
-				print("MQTT: the broker of Home Assistant requires SSL, which is not supported")
+	# no broker configured: use the broker of Home Assistant.
+	# Only when running as add-on: the Supervisor passes SUPERVISOR_TOKEN to every add-on it runs
+	token = os.getenv("SUPERVISOR_TOKEN")
+	if not host and token:
+		service = _supervisor_mqtt_service(token, quiet)
+		if not service:
+			# the broker add-on may not be started yet or may not have registered its broker yet
+			_BROKER_LOOKUP_FAILED_AT = time.monotonic()
+			if not quiet:
+				print("MQTT: looking for the broker of Home Assistant again every " + str(_BROKER_RETRY_INTERVAL_S) + " s")
+			return False
+		host = str(service["host"])
+		port = int(service.get("port") or 1883)
+		user = service.get("username") or ""
+		password = service.get("password") or ""
+		source = "Home Assistant"
+		if service.get("ssl"):
+			print("MQTT: the broker of Home Assistant requires SSL, which is not supported")
 
 	if not host:
 		print("MQTT: no broker address configured -> MQTT disabled")
@@ -147,10 +162,22 @@ def _ha_discovery_messages(meterdata, prefix, config):
 	return msgs
 
 
+def _retry_setup(config):
+	# The broker of Home Assistant can become available after this add-on started
+	# (e.g. the Mosquitto broker add-on starts later): look it up again from time to time
+	if _BROKER_LOOKUP_FAILED_AT is None or time.monotonic() - _BROKER_LOOKUP_FAILED_AT < _BROKER_RETRY_INTERVAL_S:
+		return
+	setup(config, quiet=True)
+
+
 async def Send(meterdata, config):
 	global _DISCOVERY_PUBLISHED_AT
-	if sys.implementation.name == "micropython" or _BROKER is None:
+	if sys.implementation.name == "micropython":
 		return
+	if _BROKER is None:
+		_retry_setup(config)
+		if _BROKER is None:
+			return
 
 	cid = "MBusPico-" + str(random.getrandbits(24))
 	
