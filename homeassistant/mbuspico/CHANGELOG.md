@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.5
+
+- Fixed: an MQTT broker that did not answer stopped MBusPico completely (no meter readings, no HTTP and UDP) until the broker answered again. Publishing now gives up after 10 s
+- When Home Assistant provides no MQTT broker, the log shows the reason (e.g. `Service not enabled`) and what to do
+- The add-on remembers the MQTT broker Home Assistant provided last, and uses it while Home Assistant provides none (e.g. when the Mosquitto broker add-on did not register its broker again after its broker restarted)
+- The add-on looks up the broker of Home Assistant again when publishing to it fails, e.g. because the reinstalled Mosquitto broker add-on uses a new password
+- Every log line starts with the date and time. While publishing fails, the failure is logged once a minute, and it is logged when publishing works again
+
 ## 3.4
 
 - All meter values are also published as one JSON object to the MQTT topic `<MQTT topic prefix>/data` (e.g. `MBusPico/data`), in the same format as via HTTP
