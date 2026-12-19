@@ -187,6 +187,8 @@ The add-on options correspond to the settings in `python/dist/config.py`. See th
 
 When running the Docker image standalone (not as add-on) and Home Assistant uses the same MQTT broker, set `MBUSPICO_HA_MQTT_DISCOVERY=true` to have the Home Assistant sensors created as well.
 
+The log lines of the Docker image start with the date and time. Set the `TZ` environment variable (e.g. `TZ=Europe/Vienna`) to log in local time instead of UTC.
+
 # HTTP endpoints
 
 When built with `MBUSPICO_HTTP_ENABLED` option enabled the following HTTP endpoints are provided.
