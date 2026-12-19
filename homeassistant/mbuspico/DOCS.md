@@ -43,6 +43,8 @@ Disable **Home Assistant sensors** to publish the meter values only, without cre
 The meter values are published to the topics `<MQTT topic prefix>/<meter value>`, e.g. `MBusPico/activePowerPlus`.
 All meter values together are published as JSON object to `<MQTT topic prefix>/data`, e.g. `MBusPico/data`, in the same format as via HTTP.
 
+If the log shows `Home Assistant provides no MQTT broker: Service not enabled`, the Mosquitto broker add-on has not registered its broker with Home Assistant. Restart the **Mosquitto broker** add-on: it registers its broker when it starts. Meanwhile MBusPico uses the broker Home Assistant provided before (if it did since version 3.5), and looks for the broker of Home Assistant again every minute.
+
 ## HTTP
 
 When **HTTP server** is enabled, the latest meter data is available as JSON at `http://<home-assistant-address>:8080/`.
@@ -69,3 +71,8 @@ dtoverlay=disable-bt
 ```
 
 This disables the onboard Bluetooth. For other Raspberry Pi models see the Raspberry Pi documentation.
+
+## Log
+
+Every log line starts with the date and time, in the time zone of Home Assistant.
+While publishing to the MQTT broker fails, the failure is logged once a minute, and it is logged when publishing works again.
