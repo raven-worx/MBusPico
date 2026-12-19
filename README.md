@@ -27,6 +27,8 @@ The read meter data values are published via HTTP and/or UDP in JSON format:
 | activePowerMinus     | [W]                     |
 | activeEnergyPlus     | [Wh]                    |
 | activeEnergyMinus    | [Wh]                    |
+| reactiveEnergyPlus   | [varh]                  |
+| reactiveEnergyMinus  | [varh]                  |
 | voltageL1            | [V]                     |
 | voltageL2            | [V]                     |
 | voltageL3            | [V]                     |
@@ -44,6 +46,8 @@ The read meter data values are published via HTTP and/or UDP in JSON format:
 "activePowerMinus": 0.00,
 "activeEnergyPlus": 1385960.00,
 "activeEnergyMinus": 0.00,
+"reactiveEnergyPlus": 152340.00,
+"reactiveEnergyMinus": 487210.00,
 "voltageL1": 235.00,
 "voltageL2": 234.30,
 "voltageL3": 235.00,
