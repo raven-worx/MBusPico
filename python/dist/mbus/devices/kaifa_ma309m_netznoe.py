@@ -328,7 +328,7 @@ class Kaifa_MA309M_NetzNoe(_mbusdevice._MBusDevice):
 					meter.lxTimestamp = math.floor((ts - datetime(2009,1,1,0,0,0)).total_seconds())
 					print("Timestamp:", meter.timestamp, "lxts:", meter.lxTimestamp)
 				elif codeType == _CodeType_MeterNumber:
-					meter.meterNumber = plaintext[currentPosition:currentPosition+dataLength+1].decode('utf8')
+					meter.meterNumber = plaintext[currentPosition:currentPosition+dataLength].decode('utf8')
 					print("Constructed MeterNumber:", meter.meterNumber)
 			else:
 				print("Unsupported OBIS data type")
