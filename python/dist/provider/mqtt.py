@@ -8,6 +8,7 @@ else:
 	import json
 	import os
 	import time
+	import urllib.error
 	import urllib.request
 	import paho.mqtt.client as mqtt_client
 
@@ -61,24 +62,40 @@ _HA_DEVICE_MODELS = {
 }
 
 
+def _supervisor_error(e):
+	# the reason the Supervisor gives in its error response, e.g. "Service not enabled"
+	try:
+		message = json.loads(e.read().decode("utf-8")).get("message")
+	except Exception:
+		message = None
+	return (message or str(e.reason)) + " (HTTP " + str(e.code) + ")"
+
+
 def _supervisor_mqtt_service(token, quiet):
 	# Returns the MQTT broker Home Assistant provides, or None if it provides none (yet).
 	# quiet: do not log why there is none (used when looking up the broker again)
-	hint = "is the Mosquitto broker add-on installed and started?"
 	request = urllib.request.Request(_SUPERVISOR_MQTT_SERVICE_URL, headers={"Authorization": "Bearer " + token})
+	reason = None
+	# no add-on has registered a broker with Home Assistant (the Supervisor answers "Service not enabled").
+	# The Mosquitto broker add-on registers its broker when it starts, and removes the registration when its broker stops
+	not_registered = True
 	try:
 		with urllib.request.urlopen(request, timeout=10) as response:
 			result = json.load(response)
+		data = result.get("data", result) if isinstance(result, dict) else None
+		if isinstance(data, dict) and data.get("host"):
+			return data
+	except urllib.error.HTTPError as e:
+		reason = _supervisor_error(e)
+		not_registered = e.code == 400
 	except Exception as e:
-		if not quiet:
-			print("MQTT: Home Assistant provides no MQTT broker (" + hint + "):", e)
-		return None
-	data = result.get("data", result) if isinstance(result, dict) else None
-	if not isinstance(data, dict) or not data.get("host"):
-		if not quiet:
-			print("MQTT: Home Assistant provides no MQTT broker (" + hint + ")")
-		return None
-	return data
+		reason = str(e)
+		not_registered = False
+	if not quiet:
+		print("MQTT: Home Assistant provides no MQTT broker" + (": " + reason if reason else ""))
+		if not_registered:
+			print("MQTT: is the Mosquitto broker add-on installed and started? If it is, restart it: it registers its broker with Home Assistant when it starts")
+	return None
 
 
 def setup(config, quiet=False):
