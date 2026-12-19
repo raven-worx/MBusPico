@@ -1,10 +1,26 @@
 #!/usr/bin/env python3
 
+import sys
+
+
+def _log_with_time():
+	# start every log line with the date and time (local time, see the TZ environment variable).
+	# Not on the Pico: its clock is not set
+	import builtins
+	import time
+	builtin_print = builtins.print
+	def print_with_time(*args, **kwargs):
+		builtin_print(time.strftime("%Y-%m-%d %H:%M:%S"), *args, **kwargs)
+	builtins.print = print_with_time
+
+
+if sys.implementation.name != "micropython":
+	_log_with_time()
+
 from mbus import serial
 from mbus.devices import kaifa_ma309m_netznoe, sagemcom_t210d
 from provider import www, udp, mqtt
 import config
-import sys
 
 if sys.implementation.name == "micropython":
 	import uasyncio as asyncio
