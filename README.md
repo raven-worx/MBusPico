@@ -16,7 +16,7 @@ Currently the following smart meter devices are supported:
 
 Credits for the Kaifa data intepretation code goes out to **[firegore/esphome-dlms-meter](https://github.com/firegore/esphome-dlms-meter)**!
 
-The read meter data values are published via HTTP and/or UDP in JSON format:
+The read meter data values are published in JSON format via HTTP, UDP and/or MQTT (topic `<MQTT topic prefix>/data`, e.g. `MBusPico/data`):
 
 | **Field**            |  **Description / Unit** |
 | -------------------- | ----------------------  |
@@ -27,6 +27,8 @@ The read meter data values are published via HTTP and/or UDP in JSON format:
 | activePowerMinus     | [W]                     |
 | activeEnergyPlus     | [Wh]                    |
 | activeEnergyMinus    | [Wh]                    |
+| reactiveEnergyPlus   | [varh]                  |
+| reactiveEnergyMinus  | [varh]                  |
 | voltageL1            | [V]                     |
 | voltageL2            | [V]                     |
 | voltageL3            | [V]                     |
@@ -44,6 +46,8 @@ The read meter data values are published via HTTP and/or UDP in JSON format:
 "activePowerMinus": 0.00,
 "activeEnergyPlus": 1385960.00,
 "activeEnergyMinus": 0.00,
+"reactiveEnergyPlus": 152340.00,
+"reactiveEnergyMinus": 487210.00,
 "voltageL1": 235.00,
 "voltageL2": 234.30,
 "voltageL3": 235.00,
@@ -53,6 +57,8 @@ The read meter data values are published via HTTP and/or UDP in JSON format:
 "powerFactor": 823.00
 }
 ```
+
+Via MQTT each value is also published to its own topic `<MQTT topic prefix>/<field>`, e.g. `MBusPico/activePowerPlus`.
 
 ## Hardware
 

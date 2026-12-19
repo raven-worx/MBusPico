@@ -5,8 +5,8 @@ class MeterData:
 		self.activePowerMinus = 0.0		# [W]
 		self.activeEnergyPlus = 0.0		# [Wh]
 		self.activeEnergyMinus = 0.0	# [Wh]
-		self.reactiveEnergyPlus = 0.0
-		self.reactiveEnergyMinus = 0.0
+		self.reactiveEnergyPlus = 0.0	# [varh]
+		self.reactiveEnergyMinus = 0.0	# [varh]
 		self.voltageL1 = 0.0			# [V]
 		self.voltageL2 = 0.0			# [V]
 		self.voltageL3 = 0.0			# [V]
@@ -27,6 +27,8 @@ class MeterData:
 		j += "\"activePowerMinus\": " + ("%.2f" % self.activePowerMinus) + ",\n"
 		j += "\"activeEnergyPlus\": " + ("%.2f" % self.activeEnergyPlus) + ",\n"
 		j += "\"activeEnergyMinus\": " + ("%.2f" % self.activeEnergyMinus) + ",\n"
+		j += "\"reactiveEnergyPlus\": " + ("%.2f" % self.reactiveEnergyPlus) + ",\n"
+		j += "\"reactiveEnergyMinus\": " + ("%.2f" % self.reactiveEnergyMinus) + ",\n"
 		j += "\"voltageL1\": " + ("%.2f" % self.voltageL1) + ",\n"
 		j += "\"voltageL2\": " + ("%.2f" % self.voltageL2) + ",\n"
 		j += "\"voltageL3\": " + ("%.2f" % self.voltageL3) + ",\n"

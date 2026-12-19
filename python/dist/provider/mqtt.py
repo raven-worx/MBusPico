@@ -201,7 +201,9 @@ async def Send(meterdata, config):
 		{'topic':prefix+"powerFactor", 'payload':str(meterdata.powerFactor), 'qos':0, 'retain':False},
 		{'topic':prefix+"timestamp", 'payload':meterdata.timestamp, 'qos':0, 'retain':False},
 		{'topic':prefix+"lxTimestamp", 'payload':str(meterdata.lxTimestamp), 'qos':0, 'retain':False},
-		{'topic':prefix+"meterNumber", 'payload':meterdata.meterNumber, 'qos':0, 'retain':False}
+		{'topic':prefix+"meterNumber", 'payload':meterdata.meterNumber, 'qos':0, 'retain':False},
+		# all meter values as one JSON object (same format as via HTTP and UDP)
+		{'topic':prefix+"data", 'payload':meterdata.to_json(), 'qos':0, 'retain':False}
 	]
 	
 	# announce the sensors to Home Assistant (retained, so Home Assistant gets them after a restart too).
