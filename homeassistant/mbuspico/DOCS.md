@@ -1,7 +1,7 @@
 # MBusPico add-on
 
 MBusPico reads and decrypts the data your smart meter sends on its M-Bus customer interface.
-The add-on provides the meter values as Home Assistant sensors (via MQTT), as JSON via HTTP and as JSON via UDP.
+The add-on provides the meter values as Home Assistant sensors (via MQTT) and as JSON via MQTT, HTTP and UDP.
 
 ## Requirements
 
@@ -41,6 +41,7 @@ Home Assistant only creates the sensors if its MQTT integration is connected to 
 Disable **Home Assistant sensors** to publish the meter values only, without creating sensors.
 
 The meter values are published to the topics `<MQTT topic prefix>/<meter value>`, e.g. `MBusPico/activePowerPlus`.
+All meter values together are published as JSON object to `<MQTT topic prefix>/data`, e.g. `MBusPico/data`, in the same format as via HTTP.
 
 ## HTTP
 
