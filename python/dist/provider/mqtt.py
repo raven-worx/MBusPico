@@ -9,7 +9,7 @@ else:
 	import os
 	import time
 	import urllib.request
-	import paho.mqtt.publish as publish
+	import paho.mqtt.client as mqtt_client
 
 # Home Assistant Supervisor endpoint returning the MQTT broker provided by an add-on (e.g. Mosquitto broker)
 _SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
@@ -20,6 +20,10 @@ _HA_DISCOVERY_INTERVAL_S = 3600
 # interval to look up the broker of Home Assistant again while it provides none,
 # e.g. because the Mosquitto broker add-on started after this add-on
 _BROKER_RETRY_INTERVAL_S = 60
+# maximum time to publish a reading, including connecting to the broker
+_PUBLISH_TIMEOUT_S = 10
+# while publishing keeps failing, log the failure only once per interval
+_PUBLISH_FAILURE_LOG_INTERVAL_S = 60
 
 # broker connection settings resolved by setup(); None if MQTT can not be used (yet)
 _BROKER = None
@@ -27,6 +31,10 @@ _BROKER = None
 _BROKER_LOOKUP_FAILED_AT = None
 # time.monotonic() of the last published Home Assistant discovery config; None if not published yet
 _DISCOVERY_PUBLISHED_AT = None
+# True while a reading is being published: readings arriving meanwhile are skipped
+_BUSY = False
+# time.monotonic() of the last logged publishing failure; None if the last reading was published
+_PUBLISH_FAILURE_LOGGED_AT = None
 
 # meter values announced to Home Assistant: (field, name, unit, device class, state class)
 _HA_SENSORS = [
@@ -170,10 +178,74 @@ def _retry_setup(config):
 	setup(config, quiet=True)
 
 
+def _new_client(client_id):
+	# paho-mqtt 2 needs the version of the callback API, older versions do not know it
+	if hasattr(mqtt_client, "CallbackAPIVersion"):
+		return mqtt_client.Client(mqtt_client.CallbackAPIVersion.VERSION1, client_id=client_id, reconnect_on_failure=False)
+	return mqtt_client.Client(client_id=client_id, reconnect_on_failure=False)
+
+
+def _publish(msgs, client_id, broker):
+	# Publishes the messages within _PUBLISH_TIMEOUT_S, raises an exception otherwise.
+	# Unlike paho's publish.multiple(), it gives up when the broker does not answer or drops the connection,
+	# instead of trying to reconnect until the broker works again.
+	deadline = time.monotonic() + _PUBLISH_TIMEOUT_S
+	client = _new_client(client_id)
+	if broker["auth"]:
+		client.username_pw_set(broker["auth"]["username"], broker["auth"]["password"])
+	connack = []
+	client.on_connect = lambda client, userdata, flags, rc: connack.append(rc)
+
+	def wait_until(done, step):
+		while not done():
+			if time.monotonic() >= deadline:
+				raise TimeoutError("the broker did not answer within " + str(_PUBLISH_TIMEOUT_S) + " s (" + step + ")")
+			rc = client.loop(timeout=0.1)
+			if rc != mqtt_client.MQTT_ERR_SUCCESS and not done():
+				raise ConnectionError("connection to the broker lost (" + mqtt_client.error_string(rc) + ")")
+
+	client.connect(broker["hostname"], broker["port"], keepalive=60)
+	try:
+		wait_until(lambda: len(connack) > 0, "connecting")
+		if connack[0] != 0:
+			raise ConnectionError("the broker refused the connection: " + mqtt_client.connack_string(connack[0]))
+		infos = [client.publish(m['topic'], m['payload'], qos=m['qos'], retain=m['retain']) for m in msgs]
+		wait_until(lambda: all(info.is_published() for info in infos), "publishing")
+	finally:
+		try:
+			client.disconnect()
+		except Exception:
+			pass
+		sock = client.socket()
+		if sock is not None:
+			sock.close()
+
+
+def _log_publish_failure(e):
+	# while publishing keeps failing, log it only once per interval
+	global _PUBLISH_FAILURE_LOGGED_AT
+	now = time.monotonic()
+	if _PUBLISH_FAILURE_LOGGED_AT is None or now - _PUBLISH_FAILURE_LOGGED_AT >= _PUBLISH_FAILURE_LOG_INTERVAL_S:
+		print("MQTT: publishing meter data failed:", e)
+		_PUBLISH_FAILURE_LOGGED_AT = now
+
+
 async def Send(meterdata, config):
-	global _DISCOVERY_PUBLISHED_AT
+	global _BUSY
 	if sys.implementation.name == "micropython":
 		return
+	if _BUSY:
+		# the previous reading is still being published (e.g. the broker answers slowly): skip this one
+		return
+	_BUSY = True
+	try:
+		await _send(meterdata, config)
+	finally:
+		_BUSY = False
+
+
+async def _send(meterdata, config):
+	global _DISCOVERY_PUBLISHED_AT, _PUBLISH_FAILURE_LOGGED_AT
 	if _BROKER is None:
 		_retry_setup(config)
 		if _BROKER is None:
@@ -214,10 +286,14 @@ async def Send(meterdata, config):
 		msgs = _ha_discovery_messages(meterdata, prefix, config) + msgs
 
 	try:
-		publish.multiple(msgs, client_id=cid, **_BROKER)
+		# publish in a worker thread: MBusPico keeps reading the meter and serving HTTP and UDP meanwhile
+		await asyncio.get_running_loop().run_in_executor(None, _publish, msgs, cid, _BROKER)
 	except Exception as e:
-		print("MQTT: publishing meter data failed:", e)
+		_log_publish_failure(e)
 		return
+	if _PUBLISH_FAILURE_LOGGED_AT is not None:
+		print("MQTT: publishing meter data works again")
+		_PUBLISH_FAILURE_LOGGED_AT = None
 
 	if announce:
 		if _DISCOVERY_PUBLISHED_AT is None:
