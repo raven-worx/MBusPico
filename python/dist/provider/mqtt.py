@@ -18,9 +18,11 @@ _SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 _HA_DISCOVERY_PREFIX = "homeassistant"
 # interval to announce the sensors again, in case the broker lost the retained announcements
 _HA_DISCOVERY_INTERVAL_S = 3600
-# interval to look up the broker of Home Assistant again while it provides none,
-# e.g. because the Mosquitto broker add-on started after this add-on
+# interval to look up the broker of Home Assistant again while it provides none (e.g. because the
+# Mosquitto broker add-on started after this add-on) or while publishing to it fails (e.g. because it changed)
 _BROKER_RETRY_INTERVAL_S = 60
+# file in the persistent storage of the add-on remembering the broker Home Assistant provided last
+_BROKER_MEMORY_FILE = "/data/mqtt_broker.json"
 # maximum time to publish a reading, including connecting to the broker
 _PUBLISH_TIMEOUT_S = 10
 # while publishing keeps failing, log the failure only once per interval
@@ -28,8 +30,12 @@ _PUBLISH_FAILURE_LOG_INTERVAL_S = 60
 
 # broker connection settings resolved by setup(); None if MQTT can not be used (yet)
 _BROKER = None
-# time.monotonic() of the last failed lookup of the broker of Home Assistant; None if no lookup is to be repeated
-_BROKER_LOOKUP_FAILED_AT = None
+# where _BROKER comes from: "configured", "Home Assistant" or "remembered" (the broker Home Assistant provided last)
+_BROKER_SOURCE = None
+# time.monotonic() from which on the broker of Home Assistant is to be looked up again; None if not
+_BROKER_LOOKUP_AT = None
+# copy of the remembered broker, in case the file can not be written
+_BROKER_MEMORY = None
 # time.monotonic() of the last published Home Assistant discovery config; None if not published yet
 _DISCOVERY_PUBLISHED_AT = None
 # True while a reading is being published: readings arriving meanwhile are skipped
@@ -98,13 +104,45 @@ def _supervisor_mqtt_service(token, quiet):
 	return None
 
 
+def _remembered_broker():
+	try:
+		with open(_BROKER_MEMORY_FILE) as f:
+			broker = json.load(f)
+		if isinstance(broker, dict) and broker.get("host"):
+			return broker
+	except Exception:
+		pass
+	return _BROKER_MEMORY
+
+
+def _remember_broker(service):
+	# Remembers the broker Home Assistant provides, to use it while Home Assistant provides none:
+	# e.g. when the Mosquitto broker add-on keeps running but did not register its broker again
+	global _BROKER_MEMORY
+	broker = {key: service.get(key) for key in ("host", "port", "username", "password", "ssl")}
+	if broker == _remembered_broker():
+		return
+	_BROKER_MEMORY = broker
+	try:
+		# only readable by the add-on, as it contains the password for the broker
+		temp_file = _BROKER_MEMORY_FILE + ".tmp"
+		with os.fdopen(os.open(temp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+			json.dump(broker, f)
+		os.replace(temp_file, _BROKER_MEMORY_FILE)
+	except Exception as e:
+		print("MQTT: can not remember the broker of Home Assistant:", e)
+
+
 def setup(config, quiet=False):
-	# Resolves the MQTT broker to publish to. Returns False if MQTT can not be used (yet):
-	# while Home Assistant provides no broker, Send() looks it up again from time to time.
+	# Resolves the MQTT broker to publish to. Returns False if MQTT can not be used (yet).
+	# While Home Assistant provides no broker, the broker it provided last is used (if any),
+	# and Send() looks up the broker of Home Assistant again from time to time.
 	# quiet: do not log why there is no broker (used when looking it up again)
-	global _BROKER, _BROKER_LOOKUP_FAILED_AT
+	global _BROKER, _BROKER_SOURCE, _BROKER_LOOKUP_AT
+	previous = (_BROKER, _BROKER_SOURCE)
 	_BROKER = None
-	_BROKER_LOOKUP_FAILED_AT = None
+	_BROKER_SOURCE = None
+	_BROKER_LOOKUP_AT = None
 	if sys.implementation.name == "micropython":
 		return False
 
@@ -119,18 +157,23 @@ def setup(config, quiet=False):
 	token = os.getenv("SUPERVISOR_TOKEN")
 	if not host and token:
 		service = _supervisor_mqtt_service(token, quiet)
-		if not service:
-			# the broker add-on may not be started yet or may not have registered its broker yet
-			_BROKER_LOOKUP_FAILED_AT = time.monotonic()
-			if not quiet:
-				print("MQTT: looking for the broker of Home Assistant again every " + str(_BROKER_RETRY_INTERVAL_S) + " s")
-			return False
+		if service:
+			source = "Home Assistant"
+			_remember_broker(service)
+		else:
+			# the broker add-on may not be started yet, or may not have registered its broker (again)
+			_BROKER_LOOKUP_AT = time.monotonic() + _BROKER_RETRY_INTERVAL_S
+			service = _remembered_broker()
+			if not service:
+				if not quiet:
+					print("MQTT: looking for the broker of Home Assistant again every " + str(_BROKER_RETRY_INTERVAL_S) + " s")
+				return False
+			source = "remembered"
 		host = str(service["host"])
 		port = int(service.get("port") or 1883)
 		user = service.get("username") or ""
 		password = service.get("password") or ""
-		source = "Home Assistant"
-		if service.get("ssl"):
+		if service.get("ssl") and not quiet:
 			print("MQTT: the broker of Home Assistant requires SSL, which is not supported")
 
 	if not host:
@@ -142,7 +185,14 @@ def setup(config, quiet=False):
 		"port": port,
 		"auth": {'username':user, 'password':password} if len(user) > 0 else None,
 	}
-	print("MQTT: using " + source + " broker " + host + ":" + str(port))
+	_BROKER_SOURCE = source
+	# when looking up the broker again, only log a change
+	if (_BROKER, _BROKER_SOURCE) != previous:
+		if source == "remembered":
+			print("MQTT: using the broker Home Assistant provided last: " + host + ":" + str(port)
+				+ " (looking for the broker of Home Assistant again every " + str(_BROKER_RETRY_INTERVAL_S) + " s)")
+		else:
+			print("MQTT: using " + source + " broker " + host + ":" + str(port))
 	return True
 
 
@@ -187,12 +237,21 @@ def _ha_discovery_messages(meterdata, prefix, config):
 	return msgs
 
 
-def _retry_setup(config):
-	# The broker of Home Assistant can become available after this add-on started
-	# (e.g. the Mosquitto broker add-on starts later): look it up again from time to time
-	if _BROKER_LOOKUP_FAILED_AT is None or time.monotonic() - _BROKER_LOOKUP_FAILED_AT < _BROKER_RETRY_INTERVAL_S:
+async def _retry_setup(config):
+	# Looks up the broker of Home Assistant again when due: it can become available after this add-on
+	# started (e.g. the Mosquitto broker add-on starts later), and it can change (e.g. a reinstalled
+	# Mosquitto broker add-on uses a new password)
+	if _BROKER_LOOKUP_AT is None or time.monotonic() < _BROKER_LOOKUP_AT:
 		return
-	setup(config, quiet=True)
+	# in a worker thread, in case the Supervisor answers slowly
+	await asyncio.get_running_loop().run_in_executor(None, setup, config, True)
+
+
+def _look_up_broker_again():
+	# publishing to the broker of Home Assistant failed: it may have changed, so look it up again
+	global _BROKER_LOOKUP_AT
+	if _BROKER_SOURCE in ("Home Assistant", "remembered") and _BROKER_LOOKUP_AT is None:
+		_BROKER_LOOKUP_AT = time.monotonic() + _BROKER_RETRY_INTERVAL_S
 
 
 def _new_client(client_id):
@@ -263,10 +322,9 @@ async def Send(meterdata, config):
 
 async def _send(meterdata, config):
 	global _DISCOVERY_PUBLISHED_AT, _PUBLISH_FAILURE_LOGGED_AT
+	await _retry_setup(config)
 	if _BROKER is None:
-		_retry_setup(config)
-		if _BROKER is None:
-			return
+		return
 
 	cid = "MBusPico-" + str(random.getrandbits(24))
 	
@@ -307,6 +365,7 @@ async def _send(meterdata, config):
 		await asyncio.get_running_loop().run_in_executor(None, _publish, msgs, cid, _BROKER)
 	except Exception as e:
 		_log_publish_failure(e)
+		_look_up_broker_again()
 		return
 	if _PUBLISH_FAILURE_LOGGED_AT is not None:
 		print("MQTT: publishing meter data works again")
